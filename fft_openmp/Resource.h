@@ -10,6 +10,11 @@
 #define IDC_WINOPENMP       109
 #define IDC_STATIC          -1
 
+// Имена, которые уже используются в fft_openmp.rc.
+// Оставляем их совместимыми с актуальными именами для C++-кода.
+#define IDI_FFTOPENMP       IDI_WINOPENMP
+#define IDC_FFTOPENMP       IDC_WINOPENMP
+
 // Команды меню приложения. Значения уникальны, чтобы не пересекаться с ID диалогов и иконок.
 #define IDM_OPEN            32771
 #define IDM_SAVE            32772
