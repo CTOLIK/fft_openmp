@@ -1,33 +1,55 @@
 #include "image.h"
-#include <windows.h>
-#include <algorithm>
 
-void Image::LoadFromGrayscale(const uint8_t* src, int w, int h) {
-    W = w; H = h;
-    pixels.assign(src, src + (size_t)w * h);
-}
+#include <cstddef>
 
-// Стритч-отрисовка через StretchDIBits (быстро и без GDI+)
-void DrawImageInRect(HDC hdc, const Image& img, int dstX, int dstY, int dstW, int dstH) {
-    if (img.pixels.empty()) return;
-
-    // RGB-версия (серое → RGB)
-    std::vector<uint8_t> rgb((size_t)img.W * img.H * 3);
-    for (size_t i = 0; i < (size_t)img.W * img.H; ++i) {
-        uint8_t v = img.pixels[i];
-        rgb[i * 3 + 0] = v; rgb[i * 3 + 1] = v; rgb[i * 3 + 2] = v;
+// Загружает исходное изображение в структуру Image.
+// Важный момент: данные могут быть представлены как 8-битный массив без альфа-канала,
+// поэтому нам достаточно сохранить их как один байт на пиксель и не размножать лишнюю информацию.
+void Image::LoadFromGrayscale(const uint8_t* src, int width, int height) {
+    if (!src || width <= 0 || height <= 0) {
+        W = H = 0;
+        pixels.clear();
+        return;
     }
 
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = img.W;
-    bi.bmiHeader.biHeight = -img.H;      // top-down
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 24;
-    bi.bmiHeader.biCompression = BI_RGB;
+    W = width;
+    H = height;
+    pixels.assign(src, src + static_cast<size_t>(width) * height);
+}
+
+// Нарисовать изображение в области окна.
+// Этот метод не использует GDI+ и работает через StretchDIBits, что делает код более
+// быстрым и предсказуемым. Для каждого пикселя создаётся RGB-представление с одинаковыми
+// каналами R, G, B, так как изображение серое.
+void DrawImageInRect(HDC hdc, const Image& image, int dstX, int dstY, int dstW, int dstH) {
+    if (!hdc || image.pixels.empty() || image.W <= 0 || image.H <= 0 || dstW <= 0 || dstH <= 0) return;
+
+    // Для 24-битного DIB каждый пиксель занимает 3 байта, и каждая строка должна быть
+    // выровнена по 4 байта. Это важно: без выравнивания изображение рисуется неверно.
+    const size_t stride = (static_cast<size_t>(image.W) * 3 + 3) & ~size_t(3);
+    std::vector<uint8_t> rgb(stride * static_cast<size_t>(image.H), 0);
+    for (int y = 0; y < image.H; ++y) {
+        for (int x = 0; x < image.W; ++x) {
+            const uint8_t gray = image.pixels[static_cast<size_t>(y) * image.W + x];
+            const size_t pixel = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 3;
+            rgb[pixel + 0] = gray;
+            rgb[pixel + 1] = gray;
+            rgb[pixel + 2] = gray;
+        }
+    }
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = image.W;
+    info.bmiHeader.biHeight = -image.H; // Отрицательная высота означает top-down порядок строк.
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 24;
+    info.bmiHeader.biCompression = BI_RGB;
 
     SetStretchBltMode(hdc, HALFTONE);
-    StretchDIBits(hdc, dstX, dstY, dstW, dstH,
-        0, 0, img.W, img.H,
-        rgb.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(
+        hdc, dstX, dstY, dstW, dstH,
+        0, 0, image.W, image.H,
+        rgb.data(), &info, DIB_RGB_COLORS, SRCCOPY
+    );
 }
