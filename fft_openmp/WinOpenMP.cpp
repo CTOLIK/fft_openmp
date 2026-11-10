@@ -1,15 +1,5 @@
-// Этот файл содержит минимальный Win32-интерфейс для:
-// - загрузки PNG-файла;
-// - выполнения прямого и обратного БПФ;
-// - сравнения исходного и восстановленного изображения;
-// - сохранения результата на диск;
-// - вывода двух панелей с визуальной проверкой на экране.
-//
-// Смысл программы: пользователь открывает изображение, преобразует его в частотную область,
-// затем делает обратное преобразование и сравнивает результат с исходным изображением.
-// Алгоритм вычисления FFT реализован в fft.cpp, а это файл отвечает только за графический
-// пользовательский интерфейс и взаимодействие с программой.
-
+// Отключаем макросы min/max из Windows.h: они конфликтуют с std::min/std::max/std::clamp.
+#define NOMINMAX
 #include "framework.h"
 #include "Resource.h"
 #include "fft.h"
@@ -57,8 +47,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 INT_PTR CALLBACK AboutProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 
 // Создаёт массив spectrum из исходного изображения.
-// В FFT обычно используется размер, кратный степени двойки: paddedW = nextPow2(originalW),
-// paddedH = nextPow2(originalH). Это позволяет безопасно применить радикс-2 алгоритм.
+// Размеры расширяются до степени двойки, а свободные пиксели заполняются нулями.
 void ResetSpectrum() {
     g_app.spectrum.clear();
     g_app.hasForwardTransform = false;
@@ -75,7 +64,7 @@ void ResetSpectrum() {
         static_cast<size_t>(g_app.paddedWidth) * g_app.paddedHeight,
         Complex(0.0, 0.0));
 
-    // Копируем пиксели в верхний левый угол padded-вектора. Остальная часть заполняется нулями.
+    // Копируем пиксели в верхний левый угол padded-вектора.
     for (int y = 0; y < g_app.original.H; ++y) {
         for (int x = 0; x < g_app.original.W; ++x) {
             const size_t src = static_cast<size_t>(y) * g_app.original.W + x;
@@ -85,7 +74,7 @@ void ResetSpectrum() {
     }
 }
 
-// Открывает диалог выбора PNG-файла, читает его и подготавливает image->spectrum.
+// Открывает диалог выбора PNG-файла, читает его и подготавливает spectrum.
 void OpenImage(HWND hwnd) {
     OPENFILENAMEW dialog{};
     WCHAR path[MAX_PATH] = L"";
@@ -148,23 +137,21 @@ void DoForward(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, TRUE);
 }
 
-// Выполняет обратное БПФ и восстанавливает картинку в пространстве яркости.
-// Для расчёта качества мы сравниваем восстановленный результат с исходным файлом в исходных границах.
+// Выполняет обратное БПФ и восстанавливает изображение в пространстве яркости.
 void DoInverse(HWND hwnd) {
     if (!g_app.hasForwardTransform) {
         MessageBoxW(hwnd, L"Сначала выполните прямое БПФ", L"Информация", MB_ICONINFORMATION);
         return;
     }
 
-    // Делаем копию, чтобы не потерять частотные данные в spectrum.
+    // Делаем копию, чтобы сохранить исходные частотные данные для повторного inverse.
     ComplexVec result = g_app.spectrum;
     const auto start = std::chrono::steady_clock::now();
     fft2D(result, g_app.paddedWidth, g_app.paddedHeight, true);
     g_app.inverseMs = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
 
-    // В FFT в padded-матрице есть лишние нулевые строки/столбцы, поэтому в восстановленное
-    // изображение мы записываем только исходные размеры W x H.
+    // Убираем padding: сохраняем только исходную область изображения.
     g_app.restored.W = g_app.original.W;
     g_app.restored.H = g_app.original.H;
     g_app.restored.pixels.resize(static_cast<size_t>(g_app.restored.W) * g_app.restored.H);
@@ -177,7 +164,7 @@ void DoInverse(HWND hwnd) {
         }
     }
 
-    // Вычисляем среднеквадратичную ошибку (MSE) и PSNR — метрики качества восстановления.
+    // MSE — средняя квадратичная ошибка, PSNR — отношение сигнал/шум в децибелах.
     double squaredError = 0.0;
     g_app.maxError = 0;
     const size_t count = g_app.original.pixels.size();
@@ -195,7 +182,7 @@ void DoInverse(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, TRUE);
 }
 
-// Сбрасывает изображение к исходному состоянию после загрузки.
+// Сбрасывает данные к исходному изображению.
 void DoReset(HWND hwnd) {
     ResetSpectrum();
     g_app.restored = Image{};
@@ -205,7 +192,7 @@ void DoReset(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, TRUE);
 }
 
-// Сохраняет восстановленную картинку в PNG.
+// Сохраняет восстановленное изображение в PNG.
 void DoSave(HWND hwnd) {
     if (g_app.restored.pixels.empty()) {
         MessageBoxW(hwnd, L"Нет результата. Сначала выполните обратное БПФ.",
@@ -233,14 +220,14 @@ void DoSave(HWND hwnd) {
     }
 }
 
-// Отрисовывает исходную и восстановленную панель, а также небольшую служебную строку снизу.
+// Отрисовывает изображения и сводные метрики в главном окне.
 void DrawAll(HWND hwnd, HDC hdc) {
     RECT client{};
     GetClientRect(hwnd, &client);
     const int width = client.right;
     const int height = client.bottom;
     const int paneWidth = width / 2;
-    const int imageHeight = std::max(0, height - kInfoHeight - 20);
+    const int imageHeight = (height - kInfoHeight - 20 > 0) ? height - kInfoHeight - 20 : 0;
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(0, 0, 0));
@@ -258,7 +245,7 @@ void DrawAll(HWND hwnd, HDC hdc) {
     }
 
     MoveToEx(hdc, paneWidth, 20, nullptr);
-    LineTo(hdc, paneWidth, std::max(20, height - kInfoHeight));
+    LineTo(hdc, paneWidth, (height - kInfoHeight > 20) ? height - kInfoHeight : 20);
 
     WCHAR text[512]{};
     swprintf_s(text,
@@ -284,12 +271,12 @@ void DrawAll(HWND hwnd, HDC hdc) {
     }
 }
 
-// Добавляет пункт обычного меню. Используется для аккуратного создания меню приложения.
+// Добавляет обычный пункт меню.
 void AppendMenuItem(HMENU menu, UINT id, const wchar_t* text) {
     AppendMenuW(menu, MF_STRING, id, text);
 }
 
-// Создаёт главное окно с меню и запускает его демонстрацию.
+// Создаёт главное окно и его меню.
 BOOL CreateMainWindow(HINSTANCE instance, int showCommand) {
     HWND hwnd = CreateWindowW(kWindowClass, L"БПФ изображения — OpenMP",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, 0, 1000, 700,
@@ -320,7 +307,7 @@ BOOL CreateMainWindow(HINSTANCE instance, int showCommand) {
     return TRUE;
 }
 
-// Регистрирует класс главного окна. Класс задаёт обработчик сообщений и визуальные параметры окна.
+// Регистрирует класс главного окна и его обработчик сообщений.
 ATOM RegisterMainWindow(HINSTANCE instance) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -335,7 +322,7 @@ ATOM RegisterMainWindow(HINSTANCE instance) {
     return RegisterClassExW(&wc);
 }
 
-// Основной обработчик сообщений окна. Здесь обрабатываются события кнопок, клавиш, перерисовки и закрытия.
+// Центральная функция Win32: получает команды меню, клавиши и события окна.
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_COMMAND:
