@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="fft_openmp/fft_openmp.vcxproj" Id="b213db4d-0595-46ad-8fb0-71d1eac17f63" />
+</Solution>
